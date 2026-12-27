@@ -1,0 +1,257 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Crossing: every rep moves you forward</title>
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;600;800&display=swap" rel="stylesheet">
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:#000;color:#F4F7F2;font-family:Gilroy,Manrope,system-ui,sans-serif;display:flex;justify-content:center;align-items:center;min-height:100vh}
+#phone{width:100%;max-width:390px;height:100vh;max-height:844px;position:relative;overflow:hidden;background:radial-gradient(ellipse at top,#101A10 0%,#050706 55%)}
+@media(min-width:500px){#phone{border-radius:36px;border:1px solid #ffffff22}}
+#screen{height:100%;overflow-y:auto;padding:28px 20px 110px}
+h1{font-size:30px;font-weight:800;line-height:1.15;margin:6px 0 10px}
+h2{font-size:17px;font-weight:800;margin-bottom:8px}
+p,small{color:#A4AEA5;line-height:1.5}small{font-size:12px;display:block}
+.card{background:linear-gradient(160deg,#0E1410,#151F16);border:1px solid rgba(255,255,255,.09);border-radius:18px;padding:18px;margin-top:14px}
+button{font:inherit;cursor:pointer}
+.main,.ghost{width:100%;border-radius:14px;padding:16px;font-weight:800;margin-top:14px}
+.main{background:#B7FF00;color:#101800;border:0}
+.ghost{background:rgba(255,255,255,.03);color:#F4F7F2;border:1px solid rgba(255,255,255,.14)}
+.pill{background:#B7FF00;color:#101800;border:0;border-radius:99px;padding:6px 14px;font-weight:800;font-size:13px}
+.chips{display:flex;gap:8px;flex-wrap:wrap;margin:8px 0 6px}
+.chips button{background:transparent;color:#F4F7F2;border:1px solid rgba(255,255,255,.14);border-radius:99px;padding:9px 14px}
+.chips button.on{border-color:#B7FF00;color:#B7FF00}
+input{width:100%;padding:14px;border-radius:14px;background:#0E1410;border:1px solid rgba(255,255,255,.14);color:#F4F7F2;font:inherit}
+.big{font-size:84px;font-weight:800;color:#B7FF00;text-align:center;line-height:1.1}
+.bridge{display:grid;grid-template-columns:repeat(25,1fr);gap:2px;margin:12px 0}
+.bridge i{height:14px;border-radius:2px;background:#ffffff12}
+.row{display:flex;justify-content:space-between;align-items:center;padding:8px 0;gap:8px}
+.dot{width:10px;height:10px;border-radius:9px;display:inline-block;margin-right:8px}
+nav{position:absolute;left:16px;right:16px;bottom:16px;display:flex;background:rgba(21,31,22,.75);backdrop-filter:blur(14px);border:1px solid rgba(255,255,255,.09);border-radius:24px;padding:6px}
+nav button{flex:1;background:none;border:0;color:#A4AEA5;padding:12px;font-weight:600}
+nav button.on{color:#B7FF00}
+#toast{position:absolute;left:20px;right:20px;bottom:100px;background:#F4F7F2;color:#101800;border-radius:14px;padding:12px;font-weight:600;text-align:center;display:none;word-break:break-all}
+</style>
+</head>
+<body>
+<div id="phone"><main id="screen"></main><nav id="nav"></nav><div id="toast" role="status"></div></div>
+<script>
+"use strict";
+const KEY = "crossing-v1", GOAL = 150, COLORS = ["#B7FF00","#5FD4FF","#FF9F6B","#C9A0FF","#FF7AB0"], GOLD = "#FFD24A";
+
+// n = target reps, or seconds when timed. floor = needs lying down.
+const MOVES = [
+  {name:"Wall push-up", how:"Hands on a wall, bend your elbows, push back.", n:8},
+  {name:"Chair sit-to-stand", how:"Sit on a sturdy chair, stand tall, sit slowly.", n:8},
+  {name:"March in place", how:"Lift your knees at an easy pace.", n:30, timed:true},
+  {name:"Calf raise", how:"Hold a wall. Rise onto your toes, lower slowly.", n:10},
+  {name:"Glute bridge", how:"Lie on your back, knees bent, lift your hips.", n:8, floor:true},
+  {name:"Shoulder circle", how:"Roll both shoulders in big, slow circles.", n:10},
+  {name:"Wall lean hold", how:"Forearms on a wall, body straight, breathe.", n:20, timed:true}
+];
+
+const fresh = () => ({name:"", minutes:5, floor:false, level:1, planks:[], friends:{}, offset:0, restDay:null});
+let S = fresh();
+try { S = {...S, ...JSON.parse(localStorage.getItem(KEY))}; } catch (e) {}
+const save = () => { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) {} };
+
+const $ = id => document.getElementById(id);
+// Names come from users and from links, so always escape them before showing.
+const esc = s => String(s).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
+const day = () => { const d = new Date(); d.setDate(d.getDate() + S.offset); return Math.floor((d - d.getTimezoneOffset()*60000) / 864e5); };
+const mine = () => S.planks.reduce((a, p) => a + p.n, 0);
+const total = () => mine() + Object.values(S.friends).reduce((a, f) => a + f.n, 0);
+const daysAway = () => S.planks.length ? day() - S.planks[S.planks.length-1].day : 0;
+const comeback = () => daysAway() >= 2;
+
+let tab = "today", session = null, timer = null, ropeFrom = null;
+
+function toast(msg) {
+  const t = $("toast"); t.textContent = msg; t.style.display = "block";
+  clearTimeout(t.hide); t.hide = setTimeout(() => t.style.display = "none", 4000);
+}
+
+function render(html, showNav = true) {
+  $("screen").innerHTML = html; $("screen").scrollTop = 0;
+  $("nav").style.display = showNav ? "flex" : "none";
+  $("nav").innerHTML = ["today","squad","you"].map(t =>
+    `<button class="${t===tab?"on":""}" onclick="go('${t}')">${t[0].toUpperCase()+t.slice(1)}</button>`).join("");
+}
+function go(t) { clearInterval(timer); tab = t; S.name ? ({today, squad, you})[t]() : onboard(); }
+
+/* ---------- Onboarding: three questions, one button ---------- */
+function onboard() {
+  const chips = (key, opts) => `<div class="chips">${opts.map(([v,l]) =>
+    `<button class="${S[key]===v?"on":""}" onclick="pick('${key}',${v})">${l}</button>`).join("")}</div>`;
+  render(`<h1>Build a bridge with your friends.</h1><p>Every rep lays one plank. Miss a day and nothing breaks.</p>
+    <div class="card"><h2>Your first name</h2><input id="nm" maxlength="14" placeholder="A nickname is fine" value="${esc($("nm")?.value || S.name)}">
+    <h2 style="margin-top:14px">Time on a busy day</h2>${chips("minutes",[[2,"2 min"],[5,"5 min"],[10,"10 min"]])}
+    <h2 style="margin-top:8px">Floor moves?</h2>${chips("floor",[[false,"Keep me standing"],[true,"Floor is fine"]])}</div>
+    <button class="main" onclick="begin()">Lay my first plank</button>
+    <small style="margin-top:10px">General activity only, not medical advice. Stop if something hurts.</small>`, false);
+}
+function pick(k, v) { S[k] = v; onboard(); }
+function begin() {
+  const n = $("nm").value.trim(); if (!n) return toast("Add a name so friends know whose planks are whose.");
+  S.name = n; save(); ropeFrom ? welcomeRope() : start();
+}
+
+/* ---------- Bridge ---------- */
+function bridge() {
+  const colors = [];
+  const add = (n, c) => { for (let i = 0; i < n && colors.length < 100000; i++) colors.push(c); };
+  S.planks.forEach(p => add(p.n, p.gold ? GOLD : COLORS[0]));
+  Object.values(S.friends).forEach((f, i) => add(f.n, COLORS[1 + i % 4]));
+  const done = Math.floor(colors.length / GOAL), now = colors.slice(done * GOAL);
+  // 150 planks are drawn as 75 tiles, two planks per tile.
+  const tiles = Array.from({length:75}, (_, i) => `<i style="${now[i*2] ? "background:"+now[i*2] : ""}"></i>`).join("");
+  return `<div class="bridge" aria-label="${now.length} of ${GOAL} planks">${tiles}</div>
+    <div class="row"><small>${now.length} / ${GOAL} planks</small><small>${done} crossing${done===1?"":"s"} finished</small></div>`;
+}
+
+/* ---------- Today ---------- */
+function today() {
+  const doneToday = S.planks.some(p => p.day === day());
+  let title = "One small step today.", line = `${S.minutes} minutes is enough.`, label = "Start";
+  if (doneToday) { title = "Your planks are in."; line = "Rest, or add a few more if you feel like it."; label = "Add a few more"; }
+  else if (comeback()) { title = `Good to see you, ${esc(S.name)}.`; line = "Your bridge waited for you. Today is a short one, and your planks are gold."; label = "Start an easy 2 minutes"; }
+  else if (S.restDay === day()) { title = "Resting counts."; line = "Nothing is lost. The bridge stays as it is."; label = "Changed my mind"; }
+  render(`<small>CROSSING</small><h1>${title}</h1><p>${line}</p>
+    <div class="card"><h2>Your squad's bridge</h2>${bridge()}</div>
+    <button class="main" onclick="start()">${label}</button>
+    ${doneToday ? `<button class="ghost" onclick="share()">Send my planks to friends</button>` : `<button class="ghost" onclick="rest()">Not today</button>`}`);
+}
+function rest() { S.restDay = day(); save(); today(); }
+
+/* ---------- Workout ---------- */
+function start(rope = false) {
+  const gold = comeback();
+  const count = rope ? 1 : gold ? 2 : {2:2, 5:4, 10:6}[S.minutes];
+  const pool = MOVES.filter(m => S.floor || !m.floor);
+  const first = S.planks.length % pool.length;
+  const moves = Array.from({length:count}, (_, i) => {
+    const m = pool[(first + i) % pool.length];
+    const n = rope ? 5 : Math.max(3, Math.round(m.n * S.level));
+    return {...m, n, timed: rope ? false : m.timed, name: rope ? "Wall push-up" : m.name, how: rope ? MOVES[0].how : m.how};
+  });
+  session = {moves, i:0, done:0, planks:0, gold}; move();
+}
+function move() {
+  clearInterval(timer);
+  const m = session.moves[session.i]; session.done = 0;
+  render(`<small>Move ${session.i+1} of ${session.moves.length}</small><h1>${m.name}</h1><p>${m.how}</p>
+    <div class="card"><div class="big" id="count">0</div><p style="text-align:center">of ${m.n} ${m.timed?"seconds":"reps"}</p></div>
+    <button class="main" id="act" onclick="${m.timed?"hold()":"rep()"}">${m.timed?"Start timer":"+1 rep"}</button>
+    <button class="ghost" onclick="swap()">Too hard? Make it easier</button>
+    <button class="ghost" onclick="finish()">Stop here and keep my planks</button>`, false);
+}
+function rep() {
+  const m = session.moves[session.i];
+  session.done++; $("count").textContent = session.done;
+  if (session.done >= m.n) next();
+}
+function hold() {
+  $("act").disabled = true; $("act").textContent = "Keep going";
+  timer = setInterval(rep, 1000);
+}
+function swap() {
+  const m = session.moves[session.i];
+  bank(); m.n = Math.max(3, Math.ceil(m.n / 2)); move(); toast("Halved. Smaller still counts.");
+}
+// A rep is one plank. Three seconds of a timed move is one plank.
+function bank() {
+  const m = session.moves[session.i];
+  session.planks += m.timed ? Math.floor(session.done / 3) : session.done;
+  session.done = 0;
+}
+function next() {
+  clearInterval(timer); bank(); session.i++;
+  session.i < session.moves.length ? move() : finish(true);
+}
+function finish(complete) {
+  clearInterval(timer);
+  if (!complete) bank();
+  if (!session.planks) return go("today");
+  S.planks.push({day:day(), n:session.planks, gold:session.gold}); save();
+  render(`<h1>You moved everyone forward.</h1><div class="card"><div class="big">+${session.planks}</div>
+    <p style="text-align:center">${session.gold?"golden comeback ":""}planks</p>${bridge()}</div>
+    <div class="card"><h2>How did that feel?</h2><div class="chips">
+    <button onclick="feel(1.2)">Too easy</button><button onclick="feel(1)">Just right</button><button onclick="feel(0.8)">Too hard</button></div></div>
+    <button class="main" onclick="share()">Send my planks to friends</button>
+    <button class="ghost" onclick="go('today')">Done</button>`, false);
+}
+// Rule-based adjustment: the next session scales up or down.
+function feel(f) { S.level = Math.min(2, Math.max(0.5, S.level * f)); save(); toast("Noted. Your next session will match."); }
+
+/* ---------- Friends: links carry the data, so no login or server ---------- */
+function myId() { if (!S.id) { S.id = Math.random().toString(36).slice(2,10); save(); } return S.id; }
+function link(data) {
+  const bytes = new TextEncoder().encode(JSON.stringify(data));
+  return location.href.split("#")[0] + "#" + btoa(String.fromCharCode(...bytes));
+}
+async function send(text, url) {
+  try {
+    if (navigator.share) return await navigator.share({text, url});
+    await navigator.clipboard.writeText(`${text} ${url}`); toast("Link copied. Paste it in your chat.");
+  } catch (e) { if (e.name !== "AbortError") prompt("Copy this link:", url); }
+}
+const share = () => send(`I laid ${mine()} planks on our bridge. Add yours:`, link({t:"p", id:myId(), name:S.name, n:mine()}));
+const rope = () => send(`${S.name} threw you a rope: 5 wall push-ups. No pressure.`, link({t:"r", id:myId(), name:S.name, n:mine()}));
+
+function readLink() {
+  if (location.hash.length < 2) return;
+  try {
+    const bytes = Uint8Array.from(atob(location.hash.slice(1)), c => c.charCodeAt(0));
+    const d = JSON.parse(new TextDecoder().decode(bytes));
+    history.replaceState(null, "", location.pathname + location.search);
+    if (typeof d.id !== "string" || !/^[a-z0-9]{1,12}$/.test(d.id) || d.id === S.id) return;
+    const n = Math.min(100000, Math.max(0, Math.floor(Number(d.n)) || 0));
+    // The link holds the friend's running total, so opening it twice never double counts.
+    S.friends[d.id] = {name:String(d.name).slice(0,14), n:Math.max(n, S.friends[d.id]?.n || 0)}; save();
+    if (d.t === "r") ropeFrom = S.friends[d.id].name;
+    toast(`${S.friends[d.id].name}'s planks joined your bridge.`);
+  } catch (e) { toast("That link didn't work. Ask your friend to send it again."); }
+}
+
+function squad() {
+  const people = [{name:S.name+" (you)", n:mine(), c:COLORS[0]},
+    ...Object.values(S.friends).map((f,i) => ({...f, c:COLORS[1+i%4]}))];
+  render(`<h1>One bridge. No leaderboard.</h1><div class="card">${bridge()}
+    ${people.map(p => `<div class="row"><span><span class="dot" style="background:${p.c}"></span>${esc(p.name)}</span><small>${p.n} planks</small></div>`).join("")}</div>
+    <button class="main" onclick="rope()">Throw a friend a rope</button>
+    <button class="ghost" onclick="share()">Send my planks</button>
+    ${Object.keys(S.friends).length ? "" : `<button class="ghost" onclick="sample()">Try with a sample friend</button>`}
+    <small style="margin-top:12px">A rope is a 5-rep invitation. To see a friend's new planks, open the latest link they send.</small>`);
+}
+function sample() { S.friends.sample = {name:"Sample friend", n:42}; save(); squad(); }
+
+function you() {
+  const days = new Set(S.planks.map(p => p.day)).size;
+  render(`<h1>${esc(S.name)}</h1><div class="card"><div class="big">${days}</div>
+    <p style="text-align:center">day${days===1?"":"s"} you showed up. This number never resets.</p></div>
+    <div class="card"><h2>${mine()} planks laid</h2><small>Saved only in this browser.</small></div>
+    <button class="main" onclick="edit()">Change my settings</button>
+    <button class="ghost" onclick="skip()">Demo: skip 3 days</button>
+    <button class="ghost" onclick="reset()">Erase my data</button>`);
+}
+function edit() { onboard(); }
+function skip() { S.offset += 3; save(); go("today"); }
+function reset() { if (confirm("Erase everything in this browser?")) { S = fresh(); save(); go("today"); } }
+
+function welcomeRope() {
+  render(`<h1>${esc(ropeFrom)} threw you a rope.</h1><p>Five wall push-ups. That's all.</p>
+    <button class="main" onclick="ropeFrom=null;start(true)">Grab the rope</button>
+    <button class="ghost" onclick="ropeFrom=null;go('today')">Not today</button>`, false);
+}
+function boot() {
+  readLink();
+  if (!S.name) return onboard();
+  ropeFrom ? welcomeRope() : go("today");
+}
+addEventListener("hashchange", boot);
+boot();
+</script>
+</body>
+</html>
